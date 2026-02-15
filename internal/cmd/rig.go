@@ -756,13 +756,14 @@ func runRigList(cmd *cobra.Command, args []string) error {
 	t := tmux.NewTmux()
 
 	type rigInfo struct {
-		Name        string `json:"name"`
-		BeadsPrefix string `json:"beads_prefix"`
-		Status      string `json:"status"`
-		Witness     string `json:"witness"`
-		Refinery    string `json:"refinery"`
-		Polecats    int    `json:"polecats"`
-		Crew        int    `json:"crew"`
+		Name        string   `json:"name"`
+		BeadsPrefix string   `json:"beads_prefix"`
+		Status      string   `json:"status"`
+		Witness     string   `json:"witness"`
+		Refinery    string   `json:"refinery"`
+		Polecats    int      `json:"polecats"`
+		Crew        int      `json:"crew"`
+		CrewNames   []string `json:"crew_names,omitempty"`
 		// sorting fields (not exported to JSON)
 		sortPrio int
 	}
@@ -803,6 +804,7 @@ func runRigList(cmd *cobra.Command, args []string) error {
 			Refinery:    refineryStatus,
 			Polecats:    summary.PolecatCount,
 			Crew:        summary.CrewCount,
+			CrewNames:   r.Crew,
 			sortPrio:    rigStatePriority(witnessRunning, refineryRunning, opState),
 		})
 	}
@@ -848,7 +850,11 @@ func runRigList(cmd *cobra.Command, args []string) error {
 
 		fmt.Printf("   Witness: %s %s  Refinery: %s %s\n",
 			witnessIcon, ri.Witness, refineryIcon, ri.Refinery)
-		fmt.Printf("   Polecats: %d  Crew: %d\n", ri.Polecats, ri.Crew)
+		crewStr := fmt.Sprintf("%d", ri.Crew)
+		if len(ri.CrewNames) > 0 {
+			crewStr = strings.Join(ri.CrewNames, ", ")
+		}
+		fmt.Printf("   Polecats: %d  Crew: %s\n", ri.Polecats, crewStr)
 		fmt.Println()
 	}
 

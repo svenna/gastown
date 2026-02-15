@@ -541,9 +541,27 @@ export OPENCODE_PERMISSION='{"*":"allow"}'
 
 ```bash
 gt rig add <name> <url>
-gt rig list
-gt rig remove <name>
+gt rig list                 # Shows crew names, operational state, agent status
+gt rig remove <name>        # Tab-completes rig names
 ```
+
+### Shell Completion
+
+Tab completion is available for bash, zsh, fish, and powershell:
+
+```bash
+gt completion bash > /etc/bash_completion.d/gt   # bash
+gt completion zsh > "${fpath[1]}/_gt"             # zsh
+gt completion fish > ~/.config/fish/completions/gt.fish  # fish
+```
+
+Supported completions:
+- **Crew names**: `gt crew at <TAB>` completes crew member names with rig shown as description.
+  Unique names complete as bare names; ambiguous names (same name in multiple rigs) offer `rig/name` format.
+- **Rig names**: `gt rig boot <TAB>`, `gt rig stop <TAB>`, etc. complete registered rig names.
+- **`--rig` flag**: `gt crew at --rig <TAB>` completes rig names on all crew commands.
+- **Auto rig resolution**: When a crew name is unique across all rigs, `--rig` is not required.
+  `gt crew at corefre` auto-resolves to the correct rig.
 
 ### Convoy Management (Primary Dashboard)
 

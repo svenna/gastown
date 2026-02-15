@@ -321,8 +321,9 @@ Gas Town supports multiple AI coding runtimes. Per-rig runtime settings are in `
 ```bash
 gt install <path>           # Initialize workspace
 gt rig add <name> <repo>    # Add project
-gt rig list                 # List projects
+gt rig list                 # List projects with crew names and status
 gt crew add <name> --rig <rig>  # Create crew workspace
+gt crew at <name>           # Attach (auto-resolves rig if unique)
 ```
 
 ### Agent Operations

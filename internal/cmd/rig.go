@@ -95,8 +95,9 @@ Examples:
 }
 
 var rigRemoveCmd = &cobra.Command{
-	Use:   "remove <name>",
-	Short: "Remove a rig from the registry (does not delete files)",
+	Use:               "remove <name>",
+	Short:             "Remove a rig from the registry (does not delete files)",
+	ValidArgsFunction: completeRigNames,
 	Long: `Remove a rig from the Gas Town registry.
 
 This only removes the rig entry from mayor/rigs.json and cleans up
@@ -128,8 +129,9 @@ Examples:
 }
 
 var rigBootCmd = &cobra.Command{
-	Use:   "boot <rig>",
-	Short: "Start witness and refinery for a rig",
+	Use:               "boot <rig>",
+	Short:             "Start witness and refinery for a rig",
+	ValidArgsFunction: completeRigNames,
 	Long: `Start the witness and refinery agents for a rig.
 
 This is the inverse of 'gt rig shutdown'. It starts:
@@ -146,8 +148,9 @@ Examples:
 }
 
 var rigStartCmd = &cobra.Command{
-	Use:   "start <rig>...",
-	Short: "Start witness and refinery on patrol for one or more rigs",
+	Use:               "start <rig>...",
+	Short:             "Start witness and refinery on patrol for one or more rigs",
+	ValidArgsFunction: completeRigNames,
 	Long: `Start the witness and refinery agents on patrol for one or more rigs.
 
 This is similar to 'gt rig boot' but supports multiple rigs at once.
@@ -167,8 +170,9 @@ Examples:
 }
 
 var rigRebootCmd = &cobra.Command{
-	Use:   "reboot <rig>",
-	Short: "Restart witness and refinery for a rig",
+	Use:               "reboot <rig>",
+	Short:             "Restart witness and refinery for a rig",
+	ValidArgsFunction: completeRigNames,
 	Long: `Restart the patrol agents (witness and refinery) for a rig.
 
 This is equivalent to 'gt rig shutdown' followed by 'gt rig boot'.
@@ -182,8 +186,9 @@ Examples:
 }
 
 var rigShutdownCmd = &cobra.Command{
-	Use:   "shutdown <rig>",
-	Short: "Gracefully stop all rig agents",
+	Use:               "shutdown <rig>",
+	Short:             "Gracefully stop all rig agents",
+	ValidArgsFunction: completeRigNames,
 	Long: `Stop all agents in a rig.
 
 This command gracefully shuts down:
@@ -208,8 +213,9 @@ Examples:
 }
 
 var rigStatusCmd = &cobra.Command{
-	Use:   "status [rig]",
-	Short: "Show detailed status for a specific rig",
+	Use:               "status [rig]",
+	Short:             "Show detailed status for a specific rig",
+	ValidArgsFunction: completeRigNames,
 	Long: `Show detailed status for a specific rig including all workers.
 
 If no rig is specified, infers the rig from the current directory.
@@ -230,8 +236,9 @@ Examples:
 }
 
 var rigStopCmd = &cobra.Command{
-	Use:   "stop <rig>...",
-	Short: "Stop one or more rigs (shutdown semantics)",
+	Use:               "stop <rig>...",
+	Short:             "Stop one or more rigs (shutdown semantics)",
+	ValidArgsFunction: completeRigNames,
 	Long: `Stop all agents in one or more rigs.
 
 This command is similar to 'gt rig shutdown' but supports multiple rigs.
@@ -258,8 +265,9 @@ Examples:
 }
 
 var rigRestartCmd = &cobra.Command{
-	Use:   "restart <rig>...",
-	Short: "Restart one or more rigs (stop then start)",
+	Use:               "restart <rig>...",
+	Short:             "Restart one or more rigs (stop then start)",
+	ValidArgsFunction: completeRigNames,
 	Long: `Restart the patrol agents (witness and refinery) for one or more rigs.
 
 This is equivalent to 'gt rig stop' followed by 'gt rig start' for each rig.

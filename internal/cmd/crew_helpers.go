@@ -7,11 +7,51 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/spf13/cobra"
+	"github.com/steveyegge/gastown/internal/config"
 	"github.com/steveyegge/gastown/internal/crew"
 	"github.com/steveyegge/gastown/internal/git"
 	"github.com/steveyegge/gastown/internal/rig"
 	"github.com/steveyegge/gastown/internal/workspace"
 )
+
+// resolveCrewRig finds the rig for a crew name if it's unique across all rigs.
+// Returns the rig name if exactly one rig contains a crew member with that name,
+// or empty string if ambiguous or not found.
+func resolveCrewRig(townRoot, crewName string) string {
+	rigsPath := filepath.Join(townRoot, "mayor", "rigs.json")
+	rigsConfig, err := config.LoadRigsConfig(rigsPath)
+	if err != nil {
+		return ""
+	}
+
+	var foundRigs []string
+	for rigName := range rigsConfig.Rigs {
+		crewDir := filepath.Join(townRoot, rigName, "crew", crewName)
+		if info, err := os.Stat(crewDir); err == nil && info.IsDir() {
+			foundRigs = append(foundRigs, rigName)
+		}
+	}
+
+	if len(foundRigs) == 1 {
+		return foundRigs[0]
+	}
+	return ""
+}
+
+// getCrewManagerForName returns a crew manager, resolving the rig from a unique
+// crew name if --rig wasn't specified and cwd inference fails.
+func getCrewManagerForName(rigName string, crewName string) (*crew.Manager, *rig.Rig, error) {
+	if rigName == "" && crewName != "" {
+		townRoot, err := workspace.FindFromCwd()
+		if err == nil && townRoot != "" {
+			if resolved := resolveCrewRig(townRoot, crewName); resolved != "" {
+				rigName = resolved
+			}
+		}
+	}
+	return getCrewManager(rigName)
+}
 
 // getCrewManager returns a crew manager for the specified or inferred rig.
 func getCrewManager(rigName string) (*crew.Manager, *rig.Rig, error) {
@@ -147,4 +187,90 @@ func findRigCrewSessions(rigName string) ([]string, error) { //nolint:unparam //
 	// Sessions are already sorted by tmux, but sort explicitly for consistency
 	// (alphabetical by session name means alphabetical by crew name)
 	return sessions, nil
+}
+
+// completeRigNames provides shell completion for rig names.
+func completeRigNames(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	townRoot, err := workspace.FindFromCwd()
+	if err != nil || townRoot == "" {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+
+	rigsPath := filepath.Join(townRoot, "mayor", "rigs.json")
+	rigsConfig, err := config.LoadRigsConfig(rigsPath)
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+
+	var completions []string
+	for name := range rigsConfig.Rigs {
+		if strings.HasPrefix(name, toComplete) {
+			completions = append(completions, name)
+		}
+	}
+	return completions, cobra.ShellCompDirectiveNoFileComp
+}
+
+// completeCrewNames provides shell completion for crew member names.
+// Returns both bare names (for unique crew) and rig/name format.
+func completeCrewNames(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	if len(args) > 0 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+
+	townRoot, err := workspace.FindFromCwd()
+	if err != nil || townRoot == "" {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+
+	rigsPath := filepath.Join(townRoot, "mayor", "rigs.json")
+	rigsConfig, err := config.LoadRigsConfig(rigsPath)
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+
+	// Collect all crew names and track which rig(s) they appear in
+	nameToRigs := make(map[string][]string)
+	for rigName := range rigsConfig.Rigs {
+		crewDir := filepath.Join(townRoot, rigName, "crew")
+		entries, err := os.ReadDir(crewDir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+				nameToRigs[e.Name()] = append(nameToRigs[e.Name()], rigName)
+			}
+		}
+	}
+
+	var completions []string
+	for name, rigs := range nameToRigs {
+		if !strings.HasPrefix(name, toComplete) && !strings.HasPrefix(name, strings.TrimPrefix(toComplete, "")) {
+			// Check if toComplete matches rig/name format
+			matched := false
+			for _, r := range rigs {
+				qualified := r + "/" + name
+				if strings.HasPrefix(qualified, toComplete) {
+					completions = append(completions, qualified)
+					matched = true
+				}
+			}
+			if !matched {
+				continue
+			}
+		} else {
+			if len(rigs) == 1 {
+				// Unique name — complete as bare name
+				completions = append(completions, name+"\t"+rigs[0])
+			} else {
+				// Ambiguous — offer rig/name for each
+				for _, r := range rigs {
+					completions = append(completions, r+"/"+name)
+				}
+			}
+		}
+	}
+
+	return completions, cobra.ShellCompDirectiveNoFileComp
 }

@@ -92,9 +92,10 @@ Examples:
 }
 
 var crewAtCmd = &cobra.Command{
-	Use:     "at [name]",
-	Aliases: []string{"attach"},
-	Short:   "Attach to crew workspace session",
+	Use:               "at [name]",
+	Aliases:           []string{"attach"},
+	Short:             "Attach to crew workspace session",
+	ValidArgsFunction: completeCrewNames,
 	Long: `Start or attach to a tmux session for a crew workspace.
 
 Creates a new tmux session if none exists, or attaches to existing.
@@ -121,8 +122,9 @@ Examples:
 }
 
 var crewRemoveCmd = &cobra.Command{
-	Use:   "remove <name...>",
-	Short: "Remove crew workspace(s)",
+	Use:               "remove <name...>",
+	Short:             "Remove crew workspace(s)",
+	ValidArgsFunction: completeCrewNames,
 	Long: `Remove one or more crew workspaces from the rig.
 
 Checks for uncommitted changes and running sessions before removing.
@@ -149,8 +151,9 @@ Examples:
 }
 
 var crewRefreshCmd = &cobra.Command{
-	Use:   "refresh <name>",
-	Short: "Context cycling with mail-to-self handoff",
+	Use:               "refresh <name>",
+	Short:             "Context cycling with mail-to-self handoff",
+	ValidArgsFunction: completeCrewNames,
 	Long: `Cycle a crew workspace session with handoff.
 
 Sends a handoff mail to the workspace's own inbox, then restarts the session.
@@ -164,8 +167,9 @@ Examples:
 }
 
 var crewStatusCmd = &cobra.Command{
-	Use:   "status [<name>]",
-	Short: "Show detailed workspace status",
+	Use:               "status [<name>]",
+	Short:             "Show detailed workspace status",
+	ValidArgsFunction: completeCrewNames,
 	Long: `Show detailed status for crew workspace(s).
 
 Displays session state, git status, branch info, and mail inbox status.
@@ -179,9 +183,10 @@ Examples:
 }
 
 var crewRestartCmd = &cobra.Command{
-	Use:     "restart [name...]",
-	Aliases: []string{"rs"},
-	Short:   "Kill and restart crew workspace session(s)",
+	Use:               "restart [name...]",
+	Aliases:           []string{"rs"},
+	Short:             "Kill and restart crew workspace session(s)",
+	ValidArgsFunction: completeCrewNames,
 	Long: `Kill the tmux session and restart fresh with Claude.
 
 Useful when a crew member gets confused or needs a clean slate.
@@ -218,8 +223,9 @@ Examples:
 }
 
 var crewRenameCmd = &cobra.Command{
-	Use:   "rename <old-name> <new-name>",
-	Short: "Rename a crew workspace",
+	Use:               "rename <old-name> <new-name>",
+	Short:             "Rename a crew workspace",
+	ValidArgsFunction: completeCrewNames,
 	Long: `Rename a crew workspace.
 
 Kills any running session, renames the directory, and updates state.
@@ -233,8 +239,9 @@ Examples:
 }
 
 var crewPristineCmd = &cobra.Command{
-	Use:   "pristine [<name>]",
-	Short: "Sync crew workspaces with remote",
+	Use:               "pristine [<name>]",
+	Short:             "Sync crew workspaces with remote",
+	ValidArgsFunction: completeCrewNames,
 	Long: `Ensure crew workspace(s) are up-to-date.
 
 Runs git pull for the specified crew, or all crew workers.
@@ -299,8 +306,9 @@ Examples:
 }
 
 var crewStopCmd = &cobra.Command{
-	Use:   "stop [name...]",
-	Short: "Stop crew workspace session(s)",
+	Use:               "stop [name...]",
+	Short:             "Stop crew workspace session(s)",
+	ValidArgsFunction: completeCrewNames,
 	Long: `Stop one or more running crew workspace sessions.
 
 If a rig name is given alone, stops all crew in that rig. Otherwise stops
@@ -377,6 +385,18 @@ func init() {
 	crewStopCmd.Flags().BoolVar(&crewAll, "all", false, "Stop all running crew sessions")
 	crewStopCmd.Flags().BoolVar(&crewDryRun, "dry-run", false, "Show what would be stopped without stopping")
 	crewStopCmd.Flags().BoolVar(&crewForce, "force", false, "Skip output capture for faster shutdown")
+
+	// Register --rig flag completion for all commands that have it
+	rigFlagCompletion := func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		return completeRigNames(cmd, args, toComplete)
+	}
+	for _, c := range []*cobra.Command{
+		crewAddCmd, crewListCmd, crewAtCmd, crewRemoveCmd,
+		crewRefreshCmd, crewStatusCmd, crewRenameCmd, crewPristineCmd,
+		crewRestartCmd, crewStopCmd,
+	} {
+		_ = c.RegisterFlagCompletionFunc("rig", rigFlagCompletion)
+	}
 
 	// Add subcommands
 	crewCmd.AddCommand(crewAddCmd)

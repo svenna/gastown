@@ -24,7 +24,7 @@ func runCrewRename(cmd *cobra.Command, args []string) error {
 	}
 	// Note: newName is just the new name, no rig prefix expected
 
-	crewMgr, r, err := getCrewManager(crewRig)
+	crewMgr, r, err := getCrewManagerForName(crewRig, oldName)
 	if err != nil {
 		return err
 	}
@@ -62,7 +62,11 @@ func runCrewRename(cmd *cobra.Command, args []string) error {
 }
 
 func runCrewPristine(cmd *cobra.Command, args []string) error {
-	crewMgr, r, err := getCrewManager(crewRig)
+	crewName := ""
+	if len(args) > 0 {
+		crewName = args[0]
+	}
+	crewMgr, r, err := getCrewManagerForName(crewRig, crewName)
 	if err != nil {
 		return err
 	}

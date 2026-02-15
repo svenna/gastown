@@ -28,16 +28,17 @@ import (
 )
 
 var (
-	installForce      bool
-	installName       string
-	installOwner      string
-	installPublicName string
-	installNoBeads    bool
-	installGit        bool
-	installGitHub     string
-	installPublic     bool
-	installShell      bool
-	installWrappers   bool
+	installForce        bool
+	installName         string
+	installOwner        string
+	installPublicName   string
+	installNoBeads      bool
+	installGit          bool
+	installGitHub       string
+	installPublic       bool
+	installShell        bool
+	installWrappers     bool
+	installSupervisor   bool
 )
 
 var installCmd = &cobra.Command{
@@ -64,7 +65,8 @@ Examples:
   gt install ~/gt --git                        # Also init git with .gitignore
   gt install ~/gt --github=user/repo           # Create private GitHub repo (default)
   gt install ~/gt --github=user/repo --public  # Create public GitHub repo
-  gt install ~/gt --shell                      # Install shell integration (sets GT_TOWN_ROOT/GT_RIG)`,
+  gt install ~/gt --shell                      # Install shell integration (sets GT_TOWN_ROOT/GT_RIG)
+  gt install ~/gt --supervisor                 # Configure launchd/systemd for daemon auto-restart`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runInstall,
 }
@@ -80,6 +82,7 @@ func init() {
 	installCmd.Flags().BoolVar(&installPublic, "public", false, "Make GitHub repo public (use with --github)")
 	installCmd.Flags().BoolVar(&installShell, "shell", false, "Install shell integration (sets GT_TOWN_ROOT/GT_RIG env vars)")
 	installCmd.Flags().BoolVar(&installWrappers, "wrappers", false, "Install gt-codex/gt-opencode wrapper scripts to ~/bin/")
+	installCmd.Flags().BoolVar(&installSupervisor, "supervisor", false, "Configure launchd/systemd for daemon auto-restart")
 	rootCmd.AddCommand(installCmd)
 }
 
@@ -136,6 +139,16 @@ func runInstall(cmd *cobra.Command, args []string) error {
 	if !installNoBeads {
 		if err := deps.EnsureBeads(true); err != nil {
 			return fmt.Errorf("beads dependency check failed: %w", err)
+		}
+	}
+
+	// Preflight: ensure dolt identity before any workspace mutations.
+	// This prevents a partial install that can't be retried without --force.
+	if !installNoBeads {
+		if _, err := exec.LookPath("dolt"); err == nil {
+			if err := doltserver.EnsureDoltIdentity(); err != nil {
+				return fmt.Errorf("dolt identity setup failed (required for beads): %w\n\nTo fix, run:\n  dolt config --global --add user.name \"Your Name\"\n  dolt config --global --add user.email \"you@example.com\"", err)
+			}
 		}
 	}
 
@@ -275,10 +288,19 @@ func runInstall(cmd *cobra.Command, args []string) error {
 	// Town beads (hq- prefix) stores mayor mail, cross-rig coordination, and handoffs.
 	// Rig beads are separate and have their own prefixes.
 	if !installNoBeads {
-		// Start the Dolt server — bd commands need a running server.
-		// The server stays running after install (it's lightweight infrastructure,
-		// like a database). Stop it with 'gt dolt stop' when not needed.
+		// Set up Dolt: identity → init-rig hq → server start.
+		// This ordering works because InitRig falls through to `dolt init`
+		// when the server isn't running yet.
 		if _, err := exec.LookPath("dolt"); err == nil {
+			// Identity was verified in preflight above.
+			// Create HQ database before starting server.
+			if _, _, err := doltserver.InitRig(absPath, "hq"); err != nil {
+				fmt.Printf("   %s Could not init HQ database: %v\n", style.Dim.Render("⚠"), err)
+			}
+
+			// Start the Dolt server — bd commands need a running server.
+			// The server stays running after install (it's lightweight infrastructure,
+			// like a database). Stop it with 'gt dolt stop' when not needed.
 			if err := doltserver.Start(absPath); err != nil {
 				if !strings.Contains(err.Error(), "already running") {
 					fmt.Printf("   %s Could not start Dolt server: %v\n", style.Dim.Render("⚠"), err)
@@ -378,6 +400,16 @@ func runInstall(cmd *cobra.Command, args []string) error {
 			fmt.Printf("   %s Could not install wrapper scripts: %v\n", style.Dim.Render("⚠"), err)
 		} else {
 			fmt.Printf("   ✓ Installed gt-codex and gt-opencode to %s\n", wrappers.BinDir())
+		}
+	}
+
+	// Configure supervisor (launchd/systemd) for daemon auto-restart
+	if installSupervisor {
+		fmt.Println()
+		if msg, err := templates.ProvisionSupervisor(absPath); err != nil {
+			fmt.Printf("   %s Could not configure supervisor: %v\n", style.Dim.Render("⚠"), err)
+		} else {
+			fmt.Printf("   ✓ %s\n", msg)
 		}
 	}
 

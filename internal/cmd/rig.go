@@ -80,14 +80,35 @@ Example:
 var rigListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List all rigs in the workspace",
-	RunE:  runRigList,
+	Long: `List all rigs registered in the Gas Town workspace.
+
+For each rig, displays:
+  - Rig name and operational state (OPERATIONAL, PARKED, DOCKED)
+  - Witness status (running/stopped)
+  - Refinery status (running/stopped)
+  - Number of polecats and crew members
+
+Examples:
+  gt rig list          # List all rigs with status
+  gt rig list --json   # Output as JSON for scripting`,
+	RunE: runRigList,
 }
 
 var rigRemoveCmd = &cobra.Command{
 	Use:   "remove <name>",
 	Short: "Remove a rig from the registry (does not delete files)",
-	Args:  cobra.ExactArgs(1),
-	RunE:  runRigRemove,
+	Long: `Remove a rig from the Gas Town registry.
+
+This only removes the rig entry from mayor/rigs.json and cleans up
+the beads route. The rig's files on disk are NOT deleted.
+
+To fully remove a rig, delete the directory manually after unregistering.
+
+Examples:
+  gt rig remove myproject                    # Unregister the rig
+  gt rig remove myproject && rm -rf myproject # Unregister and delete files`,
+	Args: cobra.ExactArgs(1),
+	RunE: runRigRemove,
 }
 
 var rigResetCmd = &cobra.Command{
@@ -707,9 +728,9 @@ func runRigAdopt(_ *cobra.Command, args []string) error {
 			continue
 		}
 
-		// Detect prefix: try dolt backend first, fall back to issues.jsonl.
-		// With dolt, metadata.json and the database survive clone, so we can
-		// query the prefix directly via "bd config get issue_prefix".
+		// Detect prefix: try dolt backend first, fall back to metadata.json, then issues.jsonl.
+		// With dolt, metadata.json survives clone (dolt/ is gitignored since bd v0.50+).
+		// Try "bd config get issue_prefix", then extract from metadata.json dolt_database name.
 		prefixDetected := false
 		metadataPath := filepath.Join(beadsDir, "metadata.json")
 		if metaBytes, readErr := os.ReadFile(metadataPath); readErr == nil {
@@ -730,6 +751,26 @@ func runRigAdopt(_ *cobra.Command, args []string) error {
 							result.BeadsPrefix = detected
 						}
 						prefixDetected = true
+					}
+				}
+				// Fallback: extract prefix from dolt_database name in metadata.json.
+				// Format: "beads_<prefix>" (e.g. "beads_my-project" → "my-project").
+				// This survives clone because metadata.json is tracked by git.
+				if !prefixDetected {
+					var fullMeta struct {
+						DoltDatabase string `json:"dolt_database"`
+					}
+					if json.Unmarshal(metaBytes, &fullMeta) == nil && strings.HasPrefix(fullMeta.DoltDatabase, "beads_") {
+						detected := strings.TrimPrefix(fullMeta.DoltDatabase, "beads_")
+						if detected != "" {
+							if rigAddPrefix != "" && strings.TrimSuffix(rigAddPrefix, "-") != detected {
+								return fmt.Errorf("prefix mismatch: source repo uses '%s' but --prefix '%s' was provided", detected, rigAddPrefix)
+							}
+							if result.BeadsPrefix == "" {
+								result.BeadsPrefix = detected
+							}
+							prefixDetected = true
+						}
 					}
 				}
 			}
@@ -764,9 +805,24 @@ func runRigAdopt(_ *cobra.Command, args []string) error {
 			}
 		}
 
-		// Init database if metadata.json is missing (DB files are gitignored)
+		// Init database if metadata.json is missing or dolt/ directory is missing.
+		// Since bd v0.50+, dolt/ is gitignored and won't exist after clone.
 		metadataPath = filepath.Join(beadsDir, "metadata.json")
+		needsInit := false
 		if _, err := os.Stat(metadataPath); os.IsNotExist(err) {
+			needsInit = true
+		} else if metaBytes, readErr := os.ReadFile(metadataPath); readErr == nil {
+			var meta struct {
+				Backend string `json:"backend"`
+			}
+			if json.Unmarshal(metaBytes, &meta) == nil && meta.Backend == "dolt" {
+				doltDir := filepath.Join(beadsDir, "dolt")
+				if _, statErr := os.Stat(doltDir); os.IsNotExist(statErr) {
+					needsInit = true
+				}
+			}
+		}
+		if needsInit {
 			prefix := result.BeadsPrefix
 			if prefix == "" {
 				break
@@ -780,6 +836,12 @@ func runRigAdopt(_ *cobra.Command, args []string) error {
 				fmt.Printf("  %s Could not init bd database: %v (%s)\n", style.Warning.Render("!"), initErr, strings.TrimSpace(string(output)))
 			} else {
 				fmt.Printf("  %s Initialized beads database (Dolt)\n", style.Success.Render("✓"))
+				// Explicitly persist issue_prefix (bd init --prefix may not persist it).
+				prefixCmd := exec.Command("bd", "config", "set", "issue_prefix", prefix)
+				prefixCmd.Dir = workDir
+				if out, err := prefixCmd.CombinedOutput(); err != nil {
+					return fmt.Errorf("setting issue_prefix after bd init: %w (%s)", err, strings.TrimSpace(string(out)))
+				}
 			}
 		}
 		break

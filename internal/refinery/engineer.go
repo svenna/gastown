@@ -636,12 +636,9 @@ func (e *Engineer) HandleMRInfoSuccess(mr *MRInfo, result ProcessResult) {
 	// The slot is held while conflict resolution is in progress
 	holder := e.rig.Name + "/refinery"
 	if err := e.mergeSlotRelease(holder); err != nil {
-		// Not an error if slot wasn't held - it's optional
-		// Only log if it seems like an actual issue
-		errStr := err.Error()
-		if !strings.Contains(errStr, "not held") && !strings.Contains(errStr, "not found") {
-			_, _ = fmt.Fprintf(e.output, "[Engineer] Warning: failed to release merge slot: %v\n", err)
-		}
+		// Best-effort: slot release failures are always non-fatal.
+		// Slot may not have been held (optional acquisition) or may have expired.
+		_, _ = fmt.Fprintf(e.output, "[Engineer] Note: merge slot release: %v\n", err)
 	} else {
 		_, _ = fmt.Fprintf(e.output, "[Engineer] Released merge slot\n")
 	}
@@ -786,6 +783,7 @@ func (e *Engineer) createConflictResolutionTaskForMR(mr *MRInfo, _ ProcessResult
 	// === MERGE SLOT GATE: Serialize conflict resolution ===
 	// Ensure merge slot exists (idempotent)
 	slotID, err := e.mergeSlotEnsureExists()
+	slotHolder := "" // tracks acquired slot for cleanup on error
 	if err != nil {
 		_, _ = fmt.Fprintf(e.output, "[Engineer] Warning: could not ensure merge slot: %v\n", err)
 		// Continue anyway - slot is optional for now
@@ -796,15 +794,25 @@ func (e *Engineer) createConflictResolutionTaskForMR(mr *MRInfo, _ ProcessResult
 		if err != nil {
 			_, _ = fmt.Fprintf(e.output, "[Engineer] Warning: could not acquire merge slot: %v\n", err)
 			// Continue anyway - slot is optional
+		} else if status == nil {
+			_, _ = fmt.Fprintf(e.output, "[Engineer] Warning: merge slot returned nil status\n")
+			// Continue anyway - slot is optional
 		} else if !status.Available && status.Holder != "" && status.Holder != holder {
 			// Slot is held by someone else - skip creating the task
 			// The MR stays in queue and will retry when slot is released
 			_, _ = fmt.Fprintf(e.output, "[Engineer] Merge slot held by %s - deferring conflict resolution\n", status.Holder)
 			_, _ = fmt.Fprintf(e.output, "[Engineer] MR %s will retry after current resolution completes\n", mr.ID)
 			return "", nil // Not an error - just deferred
+		} else {
+			slotHolder = holder
+			_, _ = fmt.Fprintf(e.output, "[Engineer] Acquired merge slot: %s\n", slotID)
 		}
-		// Either we acquired the slot, or status indicates we already hold it
-		_, _ = fmt.Fprintf(e.output, "[Engineer] Acquired merge slot: %s\n", slotID)
+	}
+	// Release slot on error to prevent permanent blockage
+	releaseSlotOnError := func() {
+		if slotHolder != "" {
+			_ = e.mergeSlotRelease(slotHolder)
+		}
 	}
 
 	// Get the current main SHA for conflict tracking
@@ -870,6 +878,7 @@ The Refinery will automatically retry the merge after you force-push.`,
 		Actor:       e.rig.Name + "/refinery",
 	})
 	if err != nil {
+		releaseSlotOnError()
 		return "", fmt.Errorf("creating conflict resolution task: %w", err)
 	}
 

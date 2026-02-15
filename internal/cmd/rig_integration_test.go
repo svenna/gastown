@@ -993,6 +993,7 @@ func TestAgentWorktreesStayClean(t *testing.T) {
 	if _, err := exec.LookPath("bd"); err != nil {
 		t.Skip("bd not installed, skipping integration test")
 	}
+	requireDoltServer(t)
 
 	testCases := []struct {
 		name            string
@@ -1023,6 +1024,7 @@ func runAgentCleanTest(t *testing.T, hasTrackedBeads bool) {
 	t.Helper()
 
 	tmpDir := t.TempDir()
+	configureTestGitIdentity(t, tmpDir)
 	hqPath := filepath.Join(tmpDir, "test-hq")
 
 	// Build gt binary for testing

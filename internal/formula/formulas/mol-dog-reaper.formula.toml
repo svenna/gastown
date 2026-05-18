@@ -22,7 +22,7 @@ This is infrastructure cleanup work:
 | purge_age | config | Max closed wisp age before purging (default 7d) |
 | stale_issue_age | config | Max issue staleness before auto-close (default 30d) |
 | mail_delete_age | config | Max closed mail age before purging (default 7d) |
-| alert_threshold | config | Open wisp count that triggers escalation (default 500) |
+| alert_threshold | config | Open wisp count that triggers escalation (default 5000; raised from 500 — see vars.alert_threshold below) |
 | dry_run | config | If "true", report without acting |
 | databases | config | Comma-separated DB list (default: auto-discover) |
 | dolt_port | config | Dolt server port (default 3307) |
@@ -38,7 +38,7 @@ issues that are not P0/P1, not epics, and have no active dependencies.
 The Dog should watch for and flag:
 - Dangling parent references (wisps referencing purged parents)
 - Sudden spikes in reap candidates (suggests a wisp lifecycle problem)
-- Open wisp counts exceeding alert_threshold
+- Open wisp counts exceeding alert_threshold (default 5000)
 - Dolt commit failures (data may not be persisted)
 
 NOT anomalies (do NOT escalate these):
@@ -201,8 +201,8 @@ description = "Max closed mail age before purging (e.g., '168h' = 7 days)"
 default = "168h"
 
 [vars.alert_threshold]
-description = "Open wisp count that triggers escalation warning"
-default = "500"
+description = "Open wisp count that triggers escalation warning. Raised 2026-05-18 from 500 to 5000: dog patrols (deacon, doctor, reaper, compactor, backup, sheriff, hygiene) each create a wisp per cycle even when there's no actionable finding. At current cadences (3-30min intervals across 6+ dogs) that's a steady-state baseline well above 500 — old threshold guaranteed an alert storm every ~6-12h. Bandaid only; the real fix is to stop creating wisps for noop patrol cycles."
+default = "5000"
 
 [vars.dry_run]
 description = "If 'true', report without modifying data"

@@ -170,6 +170,4 @@ log ""
 log "=== Git Hygiene Summary ==="
 log "$SUMMARY"
 
-bd create "git-hygiene: $SUMMARY" -t chore --ephemeral \
-  -l type:plugin-run,plugin:git-hygiene,result:success \
-  -d "$SUMMARY" --silent 2>/dev/null || true
+gt plugin record-run git-hygiene --result success --body "$SUMMARY" >/dev/null 2>&1 || true

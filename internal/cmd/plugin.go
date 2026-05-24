@@ -523,23 +523,15 @@ func runPluginRecordRun(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("not in a Gas Town workspace: %w", err)
 	}
 
-	var result plugin.RunResult
-	switch pluginRecordRunResult {
-	case "success":
-		result = plugin.ResultSuccess
-	case "failure":
-		result = plugin.ResultFailure
-	case "skipped":
-		result = plugin.ResultSkipped
-	default:
-		return fmt.Errorf("invalid --result %q (must be success, failure, or skipped)", pluginRecordRunResult)
+	if pluginRecordRunResult == "" {
+		return fmt.Errorf("--result is required")
 	}
 
 	recorder := plugin.NewRecorder(townRoot)
 	beadID, err := recorder.RecordRun(plugin.PluginRunRecord{
 		PluginName: args[0],
 		RigName:    pluginRecordRunRigName,
-		Result:     result,
+		Result:     plugin.RunResult(pluginRecordRunResult),
 		Body:       pluginRecordRunBody,
 	})
 	if err != nil {

@@ -207,16 +207,12 @@ echo "$SUMMARY"
 
 On success:
 ```bash
-bd create "git-hygiene: $SUMMARY" -t chore --ephemeral \
-  -l type:plugin-run,plugin:git-hygiene,result:success \
-  -d "$SUMMARY" --silent 2>/dev/null || true
+gt plugin record-run git-hygiene --result success --body "$SUMMARY" >/dev/null 2>&1 || true
 ```
 
 On failure:
 ```bash
-bd create "git-hygiene: FAILED" -t chore --ephemeral \
-  -l type:plugin-run,plugin:git-hygiene,result:failure \
-  -d "Git hygiene failed: $ERROR" --silent 2>/dev/null || true
+gt plugin record-run git-hygiene --result failure --body "Git hygiene failed: $ERROR" >/dev/null 2>&1 || true
 
 gt escalate "Plugin FAILED: git-hygiene" \
   --severity low \

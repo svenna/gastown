@@ -18,15 +18,18 @@ import (
 
 // Plugin command flags
 var (
-	pluginListJSON     bool
-	pluginShowJSON     bool
-	pluginRunForce     bool
-	pluginRunDryRun    bool
-	pluginHistoryJSON  bool
-	pluginHistoryLimit int
-	pluginSyncSource   string
-	pluginSyncClean    bool
-	pluginSyncDryRun   bool
+	pluginListJSON         bool
+	pluginShowJSON         bool
+	pluginRunForce         bool
+	pluginRunDryRun        bool
+	pluginHistoryJSON      bool
+	pluginHistoryLimit     int
+	pluginSyncSource       string
+	pluginSyncClean        bool
+	pluginSyncDryRun       bool
+	pluginRecordRunResult  string
+	pluginRecordRunBody    string
+	pluginRecordRunRigName string
 )
 
 var pluginCmd = &cobra.Command{
@@ -135,6 +138,25 @@ Examples:
 	RunE: runPluginHistory,
 }
 
+var pluginRecordRunCmd = &cobra.Command{
+	Use:   "record-run <name>",
+	Short: "Record a plugin run as a closed receipt wisp",
+	Long: `Record a plugin run as a wisp that is created and immediately closed.
+
+This is the canonical way for a plugin's own script (run.sh / plugin.md) to
+report a completed run. The receipt is created with the correct labels for
+cooldown-gate queries and closed in the same call so it does not accumulate
+on the open wisp queue. Failures should still escalate via 'gt escalate' —
+this command only records the receipt.
+
+Examples:
+  gt plugin record-run dolt-backup --result success --body "Backup: 1 synced, 24 unchanged"
+  gt plugin record-run stuck-agent-dog --result failure --body "tmux pane query timed out"
+  gt plugin record-run compactor-dog --result skipped --body "all DBs below threshold"`,
+	Args: cobra.ExactArgs(1),
+	RunE: runPluginRecordRun,
+}
+
 func init() {
 	// List subcommand flags
 	pluginListCmd.Flags().BoolVar(&pluginListJSON, "json", false, "Output as JSON")
@@ -155,12 +177,18 @@ func init() {
 	pluginSyncCmd.Flags().BoolVar(&pluginSyncClean, "clean", false, "Remove plugins from target that don't exist in source")
 	pluginSyncCmd.Flags().BoolVar(&pluginSyncDryRun, "dry-run", false, "Show what would happen without syncing")
 
+	// Record-run subcommand flags
+	pluginRecordRunCmd.Flags().StringVar(&pluginRecordRunResult, "result", "success", "Run outcome (success|failure|skipped)")
+	pluginRecordRunCmd.Flags().StringVar(&pluginRecordRunBody, "body", "", "Short summary of what the run did")
+	pluginRecordRunCmd.Flags().StringVar(&pluginRecordRunRigName, "rig", "", "Rig the plugin ran in (defaults to town-level)")
+
 	// Add subcommands
 	pluginCmd.AddCommand(pluginListCmd)
 	pluginCmd.AddCommand(pluginShowCmd)
 	pluginCmd.AddCommand(pluginRunCmd)
 	pluginCmd.AddCommand(pluginHistoryCmd)
 	pluginCmd.AddCommand(pluginSyncCmd)
+	pluginCmd.AddCommand(pluginRecordRunCmd)
 
 	rootCmd.AddCommand(pluginCmd)
 }
@@ -486,6 +514,39 @@ func runPluginRun(cmd *cobra.Command, args []string) error {
 		fmt.Printf("\n%s Recorded run: %s\n", style.Dim.Render("●"), beadID)
 	}
 
+	return nil
+}
+
+func runPluginRecordRun(cmd *cobra.Command, args []string) error {
+	townRoot, err := workspace.FindFromCwdOrError()
+	if err != nil {
+		return fmt.Errorf("not in a Gas Town workspace: %w", err)
+	}
+
+	var result plugin.RunResult
+	switch pluginRecordRunResult {
+	case "success":
+		result = plugin.ResultSuccess
+	case "failure":
+		result = plugin.ResultFailure
+	case "skipped":
+		result = plugin.ResultSkipped
+	default:
+		return fmt.Errorf("invalid --result %q (must be success, failure, or skipped)", pluginRecordRunResult)
+	}
+
+	recorder := plugin.NewRecorder(townRoot)
+	beadID, err := recorder.RecordRun(plugin.PluginRunRecord{
+		PluginName: args[0],
+		RigName:    pluginRecordRunRigName,
+		Result:     result,
+		Body:       pluginRecordRunBody,
+	})
+	if err != nil {
+		return fmt.Errorf("recording plugin run: %w", err)
+	}
+
+	fmt.Println(beadID)
 	return nil
 }
 

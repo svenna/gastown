@@ -859,8 +859,17 @@ func runPolecatGitState(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// getGitState checks the git state of a worktree.
+// getGitState checks the git state of a worktree against the rig default branch.
+// Callers that know the polecat's real base branch should use getGitStateForBase
+// instead — comparing feature-branch work against the default branch reports
+// already-merged commits as unpushed.
 func getGitState(worktreePath string) (*GitState, error) {
+	return getGitStateForBase(worktreePath, "")
+}
+
+// getGitStateForBase checks the git state of a worktree against baseBranch.
+// An empty baseBranch falls back to origin/main, then origin/master.
+func getGitStateForBase(worktreePath, baseBranch string) (*GitState, error) {
 	state := &GitState{
 		Clean:            true,
 		UncommittedFiles: []string{},
@@ -888,51 +897,19 @@ func getGitState(worktreePath string) (*GitState, error) {
 		state.Clean = false
 	}
 
-	// Check for unpushed commits (git log origin/main..HEAD)
-	// We check commits first, then verify if content differs.
-	// After squash merge, commits may differ but content may be identical.
-	mainRef := "origin/main"
-	logCmd := exec.Command("git", "log", mainRef+"..HEAD", "--oneline")
-	logCmd.Dir = worktreePath
-	output, err = logCmd.Output()
-	if err != nil {
-		// origin/main might not exist - try origin/master
-		mainRef = "origin/master"
-		logCmd = exec.Command("git", "log", mainRef+"..HEAD", "--oneline")
-		logCmd.Dir = worktreePath
-		output, _ = logCmd.Output() // non-fatal: might be a new repo without remote tracking
-	}
-	if len(output) > 0 {
-		lines := splitLines(string(output))
-		count := 0
-		for _, line := range lines {
-			if line != "" {
-				count++
-			}
-		}
-		if count > 0 {
-			// Commits exist that aren't on main. But after squash merge,
-			// the content may actually be on main with different commit SHAs.
-			// Check if there's any actual diff between HEAD and main.
-			diffCmd := exec.Command("git", "diff", mainRef, "HEAD", "--quiet")
-			diffCmd.Dir = worktreePath
-			diffErr := diffCmd.Run()
-			if diffErr == nil {
-				// Exit code 0 means no diff - content IS on main (squash merged)
-				// Don't count these as unpushed
-				state.UnpushedCommits = 0
-			} else {
-				// Exit code 1 means there's a diff - truly unpushed work
-				state.UnpushedCommits = count
-				state.Clean = false
-			}
-		}
+	// Count commits not contained in the base branch. Measuring against the
+	// rig default instead of the polecat's real base, or against SHAs instead
+	// of patch ids, reports merged work as unpushed.
+	worktreeGit := git.NewGit(worktreePath)
+	baseRef := worktreeGit.ResolveRemoteBaseRef("origin", baseBranch)
+	if unmerged, unmergedErr := worktreeGit.CountUnmergedCommits(baseRef, "HEAD"); unmergedErr == nil && unmerged > 0 {
+		state.UnpushedCommits = unmerged
+		state.Clean = false
 	}
 
 	// Check for stashes using Git.StashCount() which filters by current branch.
 	// Without branch filtering, worktrees see repo-wide stashes and produce
 	// false "NEEDS_RECOVERY" verdicts for worktrees with zero stashes of their own.
-	worktreeGit := git.NewGit(worktreePath)
 	if stashCount, stashErr := worktreeGit.StashCount(); stashErr == nil {
 		state.StashCount = stashCount
 		if stashCount > 0 {
@@ -951,8 +928,10 @@ type RecoveryStatus struct {
 	NeedsRecovery bool                  `json:"needs_recovery"`
 	Verdict       string                `json:"verdict"` // SAFE_TO_NUKE, NEEDS_RECOVERY, or NEEDS_MQ_SUBMIT
 	Branch        string                `json:"branch,omitempty"`
+	BaseBranch    string                `json:"base_branch,omitempty"` // Ref the git checks measured against
 	Issue         string                `json:"issue,omitempty"`
-	MQStatus      string                `json:"mq_status,omitempty"` // "submitted", "not_submitted", "unknown"
+	MQStatus      string                `json:"mq_status,omitempty"` // "submitted", "not_submitted", "merged", "unknown"
+	MergedMR      string                `json:"merged_mr,omitempty"`
 }
 
 func runPolecatCheckRecovery(cmd *cobra.Command, args []string) error {
@@ -986,10 +965,22 @@ func runPolecatCheckRecovery(cmd *cobra.Command, args []string) error {
 		Issue:   p.Issue,
 	}
 
-	if err != nil || fields == nil {
+	// A merged MR is proof the work landed. The git predicates below cannot see
+	// that on their own once the forge deletes the source branch on squash-merge.
+	status.BaseBranch = resolvePolecatBaseBranch(r, bd, p.ClonePath, p.Issue)
+	mergedMR := findMergedMRForBranch(bd, p.Branch)
+
+	switch {
+	case mergedMR != "":
+		status.CleanupStatus = polecat.CleanupClean
+		status.NeedsRecovery = false
+		status.Verdict = "SAFE_TO_NUKE"
+		status.MQStatus = "merged"
+		status.MergedMR = mergedMR
+	case err != nil || fields == nil:
 		// No agent bead or no cleanup_status - fall back to git check
 		// This handles polecats that haven't self-reported yet
-		gitState, gitErr := getGitState(p.ClonePath)
+		gitState, gitErr := getGitStateForBase(p.ClonePath, status.BaseBranch)
 		if gitErr != nil {
 			status.CleanupStatus = polecat.CleanupUnknown
 			status.NeedsRecovery = true
@@ -1011,10 +1002,18 @@ func runPolecatCheckRecovery(cmd *cobra.Command, args []string) error {
 			status.NeedsRecovery = true
 			status.Verdict = "NEEDS_RECOVERY"
 		}
-	} else {
+	default:
 		// Use cleanup_status from agent bead
 		status.CleanupStatus = polecat.CleanupStatus(fields.CleanupStatus)
 		if status.CleanupStatus.IsSafe() && fields.ActiveMR == "" {
+			status.NeedsRecovery = false
+			status.Verdict = "SAFE_TO_NUKE"
+		} else if status.CleanupStatus == polecat.CleanupUnpushed && fields.ActiveMR == "" &&
+			polecatWorkContainedInBase(p.ClonePath, status.BaseBranch) {
+			// The agent bead recorded "unpushed" against the wrong ref before
+			// this fix, or the source branch was deleted after the merge. The
+			// commits are in the base branch — nothing to recover.
+			status.CleanupStatus = polecat.CleanupClean
 			status.NeedsRecovery = false
 			status.Verdict = "SAFE_TO_NUKE"
 		} else {
@@ -1029,7 +1028,7 @@ func runPolecatCheckRecovery(cmd *cobra.Command, args []string) error {
 	// verify the work was actually submitted to the merge queue.
 	// Without this check, polecats that crashed between push and MQ submission
 	// would be nuked with orphaned branches on the remote. See #1035.
-	if status.Verdict == "SAFE_TO_NUKE" && status.Branch != "" {
+	if status.Verdict == "SAFE_TO_NUKE" && status.Branch != "" && status.MergedMR == "" {
 		mqBd := beads.New(r.Path)
 		mr, mrErr := mqBd.FindMRForBranchAny(status.Branch)
 		if mrErr != nil {
@@ -1058,6 +1057,9 @@ func runPolecatCheckRecovery(cmd *cobra.Command, args []string) error {
 	if status.Branch != "" {
 		fmt.Printf("  Branch:          %s\n", status.Branch)
 	}
+	if status.BaseBranch != "" {
+		fmt.Printf("  Base Branch:     %s\n", status.BaseBranch)
+	}
 	if status.Issue != "" {
 		fmt.Printf("  Issue:           %s\n", status.Issue)
 	}
@@ -1079,6 +1081,9 @@ func runPolecatCheckRecovery(cmd *cobra.Command, args []string) error {
 		fmt.Printf("  Verdict:         %s\n", style.Success.Render("SAFE_TO_NUKE"))
 		if status.MQStatus != "" {
 			fmt.Printf("  MQ Status:       %s\n", status.MQStatus)
+		}
+		if status.MergedMR != "" {
+			fmt.Printf("  Merged MR:       %s\n", status.MergedMR)
 		}
 		fmt.Println()
 		fmt.Printf("  %s Safe to nuke - no work at risk.\n", style.Success.Render("✓"))

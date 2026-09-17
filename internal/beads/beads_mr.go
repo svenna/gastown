@@ -87,6 +87,20 @@ func (b *Beads) findMRForBranch(branch string, skipClosed bool) (*Issue, error) 
 	return nil, nil
 }
 
+// IsMRMerged reports whether a merge-request bead was closed because it
+// merged. The refinery records this as close_reason: merged plus a
+// merge_commit SHA when it lands an MR.
+func IsMRMerged(issue *Issue) bool {
+	if issue == nil || issue.Status != "closed" {
+		return false
+	}
+	fields := ParseMRFields(issue)
+	if fields == nil {
+		return false
+	}
+	return fields.CloseReason == "merged" || fields.MergeCommit != ""
+}
+
 // FindOpenMRsForIssue returns all open merge-request beads whose source_issue
 // matches the given issue ID. Used to find prior attempts when re-dispatching
 // an issue and to supersede old MRs when a new one is created.

@@ -236,6 +236,12 @@ func runDone(cmd *cobra.Command, args []string) (retErr error) {
 		}
 	}
 
+	// Get configured default branch for this rig
+	defaultBranch := "main" // fallback
+	if rigCfg, err := rig.LoadRigConfig(filepath.Join(townRoot, rigName)); err == nil && rigCfg.DefaultBranch != "" {
+		defaultBranch = rigCfg.DefaultBranch
+	}
+
 	// Auto-detect cleanup status if not explicitly provided
 	// This prevents premature polecat cleanup by ensuring witness knows git state
 	if doneCleanupStatus == "" {
@@ -256,8 +262,15 @@ func runDone(cmd *cobra.Command, args []string) (retErr error) {
 				default:
 					// CheckUncommittedWork.UnpushedCommits doesn't work for branches
 					// without upstream tracking (common for polecats). Use the more
-					// robust BranchPushedToRemote which compares against origin/main.
-					pushed, unpushedCount, err := g.BranchPushedToRemote(branch, "origin")
+					// robust BranchPushedToRemoteBase, which compares against the
+					// branch's base rather than origin/main. The issue ID is not
+					// resolved yet at this point, so only the --target flag and the
+					// rig default feed the resolution here.
+					baseBranch := ResolveBaseBranch(BaseBranchRequest{
+						ExplicitTarget: doneTarget,
+						DefaultBranch:  defaultBranch,
+					}).Branch
+					pushed, unpushedCount, err := g.BranchPushedToRemoteBase(branch, "origin", baseBranch)
 					if err != nil {
 						style.PrintWarning("could not check if branch is pushed: %v", err)
 						doneCleanupStatus = "unpushed" // err on side of caution
@@ -385,12 +398,6 @@ func runDone(cmd *cobra.Command, args []string) (retErr error) {
 	// Parallel to done-intent label for backwards compat during migration.
 	if sessionName := os.Getenv("GT_SESSION"); sessionName != "" && townRoot != "" {
 		polecat.TouchSessionHeartbeatWithState(townRoot, sessionName, polecat.HeartbeatExiting, "gt done", issueID)
-	}
-
-	// Get configured default branch for this rig
-	defaultBranch := "main" // fallback
-	if rigCfg, err := rig.LoadRigConfig(filepath.Join(townRoot, rigName)); err == nil && rigCfg.DefaultBranch != "" {
-		defaultBranch = rigCfg.DefaultBranch
 	}
 
 	// For COMPLETED, we need an issue ID and branch must not be the default branch
@@ -908,47 +915,29 @@ func runDone(cmd *cobra.Command, args []string) (retErr error) {
 
 		// Determine target branch for the MR.
 		// Priority: explicit --target flag > formula_vars base_branch > integration branch auto-detect > rig default.
-		target := defaultBranch
+		// Shared with gt polecat check-recovery so both measure against the same ref.
+		baseResult := ResolveBaseBranch(BaseBranchRequest{
+			ExplicitTarget:    doneTarget,
+			DefaultBranch:     defaultBranch,
+			IssueID:           issueID,
+			SourceIssue:       sourceIssueForNoMerge,
+			Shower:            bd,
+			Checker:           g,
+			DetectIntegration: refineryIntegrationEnabled(filepath.Join(townRoot, rigName)),
+		})
+		target := baseResult.Branch
 
-		// 1. Explicit --target flag (highest priority — polecat knows its base branch).
-		// This is the most reliable path: the formula passes {{base_branch}} directly,
-		// avoiding any dependency on bd.Show() or Dolt availability.
-		if doneTarget != "" && doneTarget != defaultBranch {
-			target = doneTarget
+		switch baseResult.Source {
+		case BaseBranchFromFlag:
 			fmt.Printf("  Target branch: %s (from --target flag)\n", target)
+		case BaseBranchFromFormulaVars:
+			fmt.Printf("  Target branch override: %s (from formula_vars)\n", target)
 		}
-
-		// 2. Check for --base-branch override in formula vars (stored on bead at sling time).
-		// Fallback for polecats dispatched before --target flag existed, or when
-		// the formula doesn't pass --target explicitly.
-		if target == defaultBranch && sourceIssueForNoMerge != nil {
-			if af := beads.ParseAttachmentFields(sourceIssueForNoMerge); af != nil {
-				if bb := extractFormulaVar(af.FormulaVars, "base_branch"); bb != "" && bb != defaultBranch {
-					target = bb
-					fmt.Printf("  Target branch override: %s (from formula_vars)\n", target)
-				}
-			}
-		} else if target == defaultBranch && sourceIssueForNoMerge == nil && issueID != "" {
-			// sourceIssueForNoMerge is nil — bd.Show(issueID) failed earlier.
-			// This is the silent failure path that caused 150+ procedure beads to
-			// target main instead of feat/contract-review-procedure.
+		if baseResult.SourceIssueUnavailable {
+			// bd.Show(issueID) failed earlier. This is the silent failure path
+			// that caused 150+ procedure beads to target main instead of
+			// feat/contract-review-procedure.
 			style.PrintWarning("could not load source issue %s for target branch detection (Dolt/beads lookup failed) — using default branch %s", issueID, defaultBranch)
-		}
-
-		// 3. Auto-detect integration branch from epic hierarchy (if enabled).
-		// Only overrides if no explicit target was set above.
-		if target == defaultBranch {
-			refineryEnabled := true
-			settingsPath := filepath.Join(townRoot, rigName, "settings", "config.json")
-			if settings, err := config.LoadRigSettings(settingsPath); err == nil && settings.MergeQueue != nil {
-				refineryEnabled = settings.MergeQueue.IsRefineryIntegrationEnabled()
-			}
-			if refineryEnabled {
-				autoTarget, err := beads.DetectIntegrationBranch(bd, g, issueID)
-				if err == nil && autoTarget != "" {
-					target = autoTarget
-				}
-			}
 		}
 
 		// Get source issue for priority inheritance

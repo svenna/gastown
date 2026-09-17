@@ -111,7 +111,8 @@ func checkPolecatSafety(target polecatTarget) *SafetyCheckResult {
 	if err != nil || fields == nil {
 		// No agent bead - fall back to git check
 		if infoErr == nil && polecatInfo != nil {
-			gitState, gitErr := getGitState(polecatInfo.ClonePath)
+			baseBranch := resolvePolecatBaseBranch(target.r, bd, polecatInfo.ClonePath, polecatInfo.Issue)
+			gitState, gitErr := getGitStateForBase(polecatInfo.ClonePath, baseBranch)
 			result.GitState = gitState
 			if gitErr != nil {
 				result.Reasons = append(result.Reasons, "cannot check git state")
@@ -218,7 +219,8 @@ func displayDryRunSafetyCheck(target polecatTarget) {
 	// Check 1: Git state
 	if err != nil || fields == nil {
 		if infoErr == nil && polecatInfo != nil {
-			gitState, gitErr := getGitState(polecatInfo.ClonePath)
+			baseBranch := resolvePolecatBaseBranch(target.r, bd, polecatInfo.ClonePath, polecatInfo.Issue)
+			gitState, gitErr := getGitStateForBase(polecatInfo.ClonePath, baseBranch)
 			if gitErr != nil {
 				fmt.Printf("    - Git state: %s\n", style.Warning.Render("cannot check"))
 			} else if gitState.Clean {

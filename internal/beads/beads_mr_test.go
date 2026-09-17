@@ -75,3 +75,65 @@ func TestMatchesMRSourceIssue(t *testing.T) {
 		})
 	}
 }
+
+func TestIsMRMerged(t *testing.T) {
+	tests := []struct {
+		name  string
+		issue *Issue
+		want  bool
+	}{
+		{
+			name: "closed with close_reason merged",
+			issue: &Issue{
+				Status:      "closed",
+				Description: "branch: polecat/obsidian\ntarget: feature/oci\nclose_reason: merged\n",
+			},
+			want: true,
+		},
+		{
+			name: "closed with merge_commit but no close_reason",
+			issue: &Issue{
+				Status:      "closed",
+				Description: "branch: polecat/obsidian\ntarget: feature/oci\nmerge_commit: 9464bbb\n",
+			},
+			want: true,
+		},
+		{
+			name: "closed as rejected",
+			issue: &Issue{
+				Status:      "closed",
+				Description: "branch: polecat/obsidian\ntarget: feature/oci\nclose_reason: rejected\n",
+			},
+			want: false,
+		},
+		{
+			name: "closed as superseded",
+			issue: &Issue{
+				Status:      "closed",
+				Description: "branch: polecat/obsidian\ntarget: feature/oci\nclose_reason: superseded\n",
+			},
+			want: false,
+		},
+		{
+			name: "still open",
+			issue: &Issue{
+				Status:      "open",
+				Description: "branch: polecat/obsidian\ntarget: feature/oci\n",
+			},
+			want: false,
+		},
+		{
+			name:  "nil issue",
+			issue: nil,
+			want:  false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsMRMerged(tc.issue); got != tc.want {
+				t.Errorf("IsMRMerged() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

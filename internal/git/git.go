@@ -1834,6 +1834,18 @@ func (g *Git) CheckUncommittedWork() (*UncommittedWorkStatus, error) {
 // Returns (pushed bool, unpushedCount int, err).
 // This handles polecat branches that don't have upstream tracking configured.
 func (g *Git) BranchPushedToRemote(localBranch, remote string) (bool, int, error) {
+	return g.BranchPushedToRemoteBase(localBranch, remote, "")
+}
+
+// BranchPushedToRemoteBase is BranchPushedToRemote with an explicit base
+// branch. When the remote branch is gone, unpushed commits are counted against
+// remote/<baseBranch> rather than the repository default. Polecats working a
+// feature-branch epic are based on that branch, not on main, and a forge that
+// deletes the source branch on squash-merge leaves them looking unpushed
+// forever if the count is taken against main.
+//
+// An empty baseBranch falls back to remote/main, then remote/master.
+func (g *Git) BranchPushedToRemoteBase(localBranch, remote, baseBranch string) (bool, int, error) {
 	remoteBranch := remote + "/" + localBranch
 
 	// Resolve the push URL: with a split fetch/push configuration (e.g.,
@@ -1855,21 +1867,23 @@ func (g *Git) BranchPushedToRemote(localBranch, remote string) (bool, int, error
 	}
 
 	if lsOut == "" {
-		// Remote branch doesn't exist - count commits since origin/main (or HEAD if that fails)
-		count, err := g.run("rev-list", "--count", "origin/main..HEAD")
+		// Remote branch doesn't exist. Either it was never pushed, or it was
+		// deleted after the merge — forges delete the source branch on
+		// squash-merge. Count commits since the base branch, and treat work
+		// already contained in the base as pushed.
+		baseRef := g.ResolveRemoteBaseRef(remote, baseBranch)
+		n, err := g.CountUnmergedCommits(baseRef, "HEAD")
 		if err != nil {
 			// Fallback: just count all commits on HEAD
-			count, err = g.run("rev-list", "--count", "HEAD")
-			if err != nil {
-				return false, 0, fmt.Errorf("counting commits: %w", err)
+			count, countErr := g.run("rev-list", "--count", "HEAD")
+			if countErr != nil {
+				return false, 0, fmt.Errorf("counting commits: %w", countErr)
+			}
+			if _, scanErr := fmt.Sscanf(count, "%d", &n); scanErr != nil {
+				return false, 0, fmt.Errorf("parsing commit count: %w", scanErr)
 			}
 		}
-		var n int
-		_, err = fmt.Sscanf(count, "%d", &n)
-		if err != nil {
-			return false, 0, fmt.Errorf("parsing commit count: %w", err)
-		}
-		// If there are any commits since main, branch is not pushed
+		// If any commit is missing from the base branch, branch is not pushed
 		return n == 0, n, nil
 	}
 
@@ -1915,6 +1929,63 @@ func (g *Git) BranchPushedToRemote(localBranch, remote string) (bool, int, error
 	}
 
 	return n == 0, n, nil
+}
+
+// ResolveRemoteBaseRef returns the remote-tracking ref that a branch's commits
+// should be measured against: remote/<baseBranch> when that ref exists, falling
+// back to remote/main and then remote/master. The first candidate is returned
+// unchanged when none of them resolve, so callers still get a usable ref name
+// for error messages.
+func (g *Git) ResolveRemoteBaseRef(remote, baseBranch string) string {
+	var candidates []string
+	if baseBranch != "" {
+		candidates = append(candidates, remote+"/"+baseBranch)
+	}
+	candidates = append(candidates, remote+"/main", remote+"/master")
+
+	for _, ref := range candidates {
+		if exists, err := g.RefExists(ref); err == nil && exists {
+			return ref
+		}
+	}
+	return candidates[0]
+}
+
+// CountUnmergedCommits returns how many commits reachable from head are not
+// contained in baseRef.
+//
+// Containment is not SHA equality. A squash-merge rewrites the branch into a
+// single new commit on the base, so the original SHAs never appear there;
+// git cherry compares patch ids instead, and reports such commits as already
+// upstream. Without that, every polecat whose PR was squash-merged looks like
+// it is carrying unpushed work forever.
+func (g *Git) CountUnmergedCommits(baseRef, head string) (int, error) {
+	if merged, err := g.IsAncestor(head, baseRef); err == nil && merged {
+		return 0, nil
+	}
+
+	out, err := g.run("cherry", baseRef, head)
+	if err != nil {
+		// git cherry needs both refs to resolve. Fall back to plain SHA
+		// reachability so a missing patch-id comparison never hides real work.
+		count, revErr := g.run("rev-list", "--count", baseRef+".."+head)
+		if revErr != nil {
+			return 0, fmt.Errorf("comparing %s against %s: %w", head, baseRef, err)
+		}
+		var n int
+		if _, scanErr := fmt.Sscanf(count, "%d", &n); scanErr != nil {
+			return 0, fmt.Errorf("parsing commit count: %w", scanErr)
+		}
+		return n, nil
+	}
+
+	n := 0
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "+") {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // PrunedBranch represents a local branch that was pruned (or would be pruned in dry-run).

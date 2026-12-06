@@ -114,6 +114,31 @@ type ConvoyManager struct {
 	processedLifecycleEvents sync.Map // map[string]bool
 }
 
+// rigParkedCacheTTL bounds how long the convoy manager reuses a rig's parked
+// result; each uncached check spawns a bd process.
+const rigParkedCacheTTL = 60 * time.Second
+
+type rigParkedEntry struct {
+	parked    bool
+	checkedAt time.Time
+}
+
+// cachedRigParked wraps check so each rig is re-checked at most once per ttl.
+func cachedRigParked(check func(string) bool, ttl time.Duration, now func() time.Time) func(string) bool {
+	var mu sync.Mutex
+	entries := make(map[string]rigParkedEntry)
+	return func(rig string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if e, ok := entries[rig]; ok && now().Sub(e.checkedAt) < ttl {
+			return e.parked
+		}
+		parked := check(rig)
+		entries[rig] = rigParkedEntry{parked: parked, checkedAt: now()}
+		return parked
+	}
+}
+
 // NewConvoyManager creates a new convoy manager.
 // scanInterval controls the periodic stranded scan; 0 uses default (30s).
 // stores maps store names ("hq", rig names) to beads stores for event polling.

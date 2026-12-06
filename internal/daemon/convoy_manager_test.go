@@ -2446,3 +2446,35 @@ func TestPollStore_InfNaNError_AdvancesHWMAndReturnsNil(t *testing.T) {
 		})
 	}
 }
+
+func TestCachedRigParked_ChecksOncePerTTL(t *testing.T) {
+	var checks atomic.Int32
+	now := time.Unix(1000, 0)
+	var mu sync.Mutex
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	advance := func(d time.Duration) { mu.Lock(); defer mu.Unlock(); now = now.Add(d) }
+
+	parked := true
+	cached := cachedRigParked(func(string) bool { checks.Add(1); return parked }, time.Minute, clock)
+
+	if !cached("rigA") || !cached("rigA") {
+		t.Fatal("rigA should report parked")
+	}
+	if got := checks.Load(); got != 1 {
+		t.Fatalf("two calls within TTL ran %d checks, want 1", got)
+	}
+
+	cached("rigB")
+	if got := checks.Load(); got != 2 {
+		t.Fatalf("other rig must be checked separately, got %d checks, want 2", got)
+	}
+
+	parked = false
+	advance(time.Minute + time.Second)
+	if cached("rigA") {
+		t.Fatal("rigA should be re-checked after TTL and report not parked")
+	}
+	if got := checks.Load(); got != 3 {
+		t.Fatalf("call after TTL ran %d checks in total, want 3", got)
+	}
+}

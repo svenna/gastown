@@ -509,10 +509,10 @@ func (d *Daemon) Run() (err error) {
 	// passed fatal preflight checks but before any patrol agents can be spawned.
 	d.cleanupLegacySocketSessions()
 
-	isRigParked := func(rigName string) bool {
+	isRigParked := cachedRigParked(func(rigName string) bool {
 		ok, _ := d.isRigOperational(rigName)
 		return !ok
-	}
+	}, rigParkedCacheTTL, time.Now)
 	var storeOpener func() map[string]beadsdk.Storage
 	if len(d.beadsStores) == 0 {
 		storeOpener = func() map[string]beadsdk.Storage {
